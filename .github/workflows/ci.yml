@@ -35,7 +35,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
-          & .\build\TaskbarPerfTests.exe
+          & .\build\TaskbarPerfTests.exe --with-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Autoteste do exe do app (subsistema WINDOWS): o PowerShell nao espera por ele

@@ -2,7 +2,8 @@
 // Cada verificacao usa entradas sinteticas: nada depende do hardware de quem roda,
 // exceto o Direct2D (WARP, em CPU) nos testes de desenho.
 //
-// Uso: TaskbarPerfTests.exe   -> codigo 0 e "[PASS]" se tudo passar.
+// Uso: TaskbarPerfTests.exe [--with-windows]   -> codigo 0 e "[PASS]" se tudo passar.
+//      --with-windows: inclui o teste que cria janelas invisiveis sobre a tela (a CI usa).
 
 #include "config.h"
 #include "d2d_layered.h"
@@ -487,6 +488,130 @@ void TestMatchesMonitorId() {
 }
 
 // ---------------------------------------------------------------------------
+// Tela cheia fora de foco (IsTaskbarDemotedByFullscreen), com janelas de verdade.
+// Cria uma "barra do Windows" falsa e uma janela cobrindo o monitor principal, as duas
+// invisiveis (camada com alfa 0) e sem ativar. So roda com --with-windows (a CI usa):
+// por uma fracao de segundo a janela invisivel fica sobre a tela e segura os cliques.
+
+bool g_withWindows = false;
+
+LRESULT CALLBACK TestWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return DefWindowProcW(h, m, w, l);
+}
+
+HWND MakeInvisibleWindow(const RECT& r, DWORD exStyle) {
+    HWND h = CreateWindowExW(exStyle | WS_EX_LAYERED | WS_EX_NOACTIVATE, L"TaskbarPerfTestWnd", L"",
+        WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (h) {
+        SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
+    }
+    return h;
+}
+
+void SetExStyleBit(HWND h, LONG bit, bool on) {
+    LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+    ex = on ? (ex | bit) : (ex & ~bit);
+    SetWindowLongW(h, GWL_EXSTYLE, ex);
+    SetWindowPos(h, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+void TestFullscreenDemotion() {
+    if (!g_withWindows) {
+        std::printf("    (pulado: rode com --with-windows)\n");
+        return;
+    }
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TaskbarPerfTestWnd";
+    RegisterClassW(&wc);
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    const RECT mon = mi.rcMonitor;
+    const RECT barRect{mon.left, mon.bottom - 48, mon.right, mon.bottom};
+    const RECT half{mon.left, mon.top, mon.left + (mon.right - mon.left) / 2, mon.bottom};
+
+    HWND bar = MakeInvisibleWindow(barRect, WS_EX_TOOLWINDOW);
+    HWND cover = MakeInvisibleWindow(mon, 0);
+    CHECK(bar != nullptr);
+    CHECK(cover != nullptr);
+    if (!bar || !cover) {
+        if (bar) DestroyWindow(bar);
+        if (cover) DestroyWindow(cover);
+        return;
+    }
+    const UINT showFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    // Ordem Z: a janela que cobre por cima, a barra logo abaixo dela.
+    auto restack = [&]() {
+        SetWindowPos(cover, HWND_TOP, 0, 0, 0, 0, showFlags);
+        SetWindowPos(bar, cover, 0, 0, 0, 0, showFlags);
+    };
+    const std::vector<HWND> none;
+
+    // Sem nada cobrindo: falso (confere tambem o ambiente).
+    SetWindowPos(bar, HWND_TOP, 0, 0, 0, 0, showFlags);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+
+    restack();
+    CHECK(IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+
+    // A barra ainda e "sempre visivel": o Explorer nao a rebaixou, nao ha tela cheia, mesmo
+    // com uma janela (tambem sempre visivel) cobrindo o monitor por cima dela.
+    SetWindowPos(cover, HWND_TOPMOST, 0, 0, 0, 0, showFlags);
+    SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, showFlags);
+    SetWindowPos(bar, cover, 0, 0, 0, 0, showFlags);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    SetWindowPos(bar, HWND_NOTOPMOST, 0, 0, 0, 0, showFlags);
+    SetWindowPos(cover, HWND_NOTOPMOST, 0, 0, 0, 0, showFlags);
+    restack();
+    CHECK(IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+
+    // Sobreposicoes (ferramenta ou transparentes a cliques) nao contam.
+    SetExStyleBit(cover, WS_EX_TOOLWINDOW, true);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    SetExStyleBit(cover, WS_EX_TOOLWINDOW, false);
+    SetExStyleBit(cover, WS_EX_TRANSPARENT, true);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    SetExStyleBit(cover, WS_EX_TRANSPARENT, false);
+    restack();
+    CHECK(IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+
+    // Janela do proprio app cobrindo: ignorada.
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, {cover}));
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, cover, none));
+
+    // So meio monitor: nao e tela cheia.
+    SetWindowPos(cover, nullptr, half.left, half.top, half.right - half.left, half.bottom - half.top,
+        SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    SetWindowPos(cover, nullptr, mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top,
+        SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+
+    // Escondida ou abaixo da barra: nao conta.
+    ShowWindow(cover, SW_HIDE);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    restack();
+    SetWindowPos(cover, bar, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    restack();
+    CHECK(IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+
+    // Barra do Windows escondida (ocultacao automatica etc.) ou inexistente.
+    ShowWindow(bar, SW_HIDE);
+    CHECK(!IsTaskbarDemotedByFullscreen(bar, mon, nullptr, none));
+    CHECK(!IsTaskbarDemotedByFullscreen(nullptr, mon, nullptr, none));
+
+    DestroyWindow(cover);
+    DestroyWindow(bar);
+    UnregisterClassW(L"TaskbarPerfTestWnd", GetModuleHandleW(nullptr));
+}
+
+// ---------------------------------------------------------------------------
 // Desenho (Direct2D via WARP)
 
 struct PixelStats {
@@ -766,7 +891,10 @@ struct TestCase {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--with-windows") == 0) g_withWindows = true;
+    }
     setvbuf(stdout, nullptr, _IONBF, 0);  // sem buffer: um travamento ainda deixa o log
     SetConsoleOutputCP(CP_UTF8);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
@@ -787,6 +915,7 @@ int main() {
         {"Blocos da barra", TestBarTiles},
         {"Layout da barra", TestBarLayout},
         {"MonitorId", TestMatchesMonitorId},
+        {"Tela cheia sem foco", TestFullscreenDemotion},
         {"Desenho da barra", TestBarRender},
         {"Desenho do painel", TestFlyoutRender},
         {"config.ini", TestConfigFile},

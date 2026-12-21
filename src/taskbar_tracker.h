@@ -23,6 +23,15 @@ struct TaskbarInfo {
 
 bool MatchesMonitorId(const TaskbarInfo& tb, const std::wstring& monitorId);
 
+// Tela cheia fora de foco: a barra do Windows (taskbarHwnd) perdeu o WS_EX_TOPMOST e, acima
+// dela na ordem Z, ha uma janela comum (nao de ferramenta/transparente, visivel, nao minimizada)
+// cobrindo monitorRect. Janelas do proprio app (painel e barras) sao ignoradas.
+bool IsTaskbarDemotedByFullscreen(
+    HWND taskbarHwnd,
+    const RECT& monitorRect,
+    HWND ownFlyoutHwnd,
+    const std::vector<HWND>& ownBarHwnds);
+
 // Os nomes/IDs dos monitores (QueryDisplayConfig) ficam em cache; invalidar em WM_DISPLAYCHANGE.
 void InvalidateDisplayMetadataCache();
 

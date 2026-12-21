@@ -188,9 +188,11 @@ bool IsOwnWindow(HWND hwnd, HWND ownFlyoutHwnd, const std::vector<HWND>& ownBarH
 // mesmo quando o foco vai para outro monitor (ex.: video em tela cheia num monitor e
 // jogo/navegador em foco no outro). Confirma procurando, acima da barra na ordem Z,
 // uma janela comum que cubra o monitor inteiro.
+} // namespace
+
 bool IsTaskbarDemotedByFullscreen(
     HWND taskbarHwnd,
-    const MONITORINFO& mi,
+    const RECT& monitorRect,
     HWND ownFlyoutHwnd,
     const std::vector<HWND>& ownBarHwnds) {
     if (!taskbarHwnd || !IsWindowVisible(taskbarHwnd)) {
@@ -218,15 +220,17 @@ bool IsTaskbarDemotedByFullscreen(
             !GetWindowRect(h, &r)) {
             continue;
         }
-        if (r.left <= mi.rcMonitor.left + 2 &&
-            r.top <= mi.rcMonitor.top + 2 &&
-            r.right >= mi.rcMonitor.right - 2 &&
-            r.bottom >= mi.rcMonitor.bottom - 2) {
+        if (r.left <= monitorRect.left + 2 &&
+            r.top <= monitorRect.top + 2 &&
+            r.right >= monitorRect.right - 2 &&
+            r.bottom >= monitorRect.bottom - 2) {
             return true;
         }
     }
     return false;
 }
+
+namespace {
 
 bool IsMonitorFullscreenCovered(
     HMONITOR mon,
@@ -247,7 +251,7 @@ bool IsMonitorFullscreenCovered(
         }
     }
 
-    if (IsTaskbarDemotedByFullscreen(taskbarHwnd, mi, ownFlyoutHwnd, ownBarHwnds)) {
+    if (IsTaskbarDemotedByFullscreen(taskbarHwnd, mi.rcMonitor, ownFlyoutHwnd, ownBarHwnds)) {
         return true;
     }
 

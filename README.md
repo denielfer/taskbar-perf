@@ -52,7 +52,7 @@ As opções do menu ficam em `%APPDATA%\TaskbarPerf\config.ini` (UTF-16). Além 
 ## Como executar e testar
 
 - Iniciar normalmente: `build\TaskbarPerf.exe`
-- Testes de unidade: `build\TaskbarPerfTests.exe`. Usam dados sintéticos (não dependem do hardware) e cobrem pins e sua migração, formatação dos valores, rótulos e layout da barra, desenho da barra e do painel (Direct2D em CPU, via WARP) e leitura/gravação do `config.ini` numa pasta temporária.
+- Testes de unidade: `build\TaskbarPerfTests.exe`. Usam dados sintéticos (não dependem do hardware) e cobrem pins e sua migração, formatação dos valores, rótulos e layout da barra, desenho da barra e do painel (Direct2D em CPU, via WARP) e leitura/gravação do `config.ini` numa pasta temporária. Com `--with-windows` também testa a detecção de tela cheia fora de foco com janelas de verdade (invisíveis, mas por uma fração de segundo uma delas fica sobre a tela; a CI usa essa opção).
 - Verificação rápida de coleta + renderização offscreen na máquina real: `build\TaskbarPerf.exe --self-test` (falha se nenhum contador PDH abrir ou se não achar monitor/barra do Windows; avisa `[WARN]` para contadores ausentes).
 - A CI (GitHub Actions, `.github/workflows/ci.yml`) compila pelos dois caminhos e roda os dois a cada PR.
 
