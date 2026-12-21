@@ -161,10 +161,12 @@ struct ForegroundState {
     HWND fg = nullptr;
     HMONITOR fgMonitor = nullptr;
     bool systemFullscreen = false;  // D3D exclusivo ou modo apresentacao
+    bool detect = false;            // false: "Ocultar em tela cheia" desligado
 };
 
 ForegroundState QueryForegroundState() {
     ForegroundState st;
+    st.detect = true;
     st.fg = GetForegroundWindow();
     if (st.fg) {
         st.fgMonitor = MonitorFromWindow(st.fg, MONITOR_DEFAULTTONULL);
@@ -176,13 +178,67 @@ ForegroundState QueryForegroundState() {
     return st;
 }
 
+bool IsOwnWindow(HWND hwnd, HWND ownFlyoutHwnd, const std::vector<HWND>& ownBarHwnds) {
+    return hwnd == ownFlyoutHwnd ||
+           std::find(ownBarHwnds.begin(), ownBarHwnds.end(), hwnd) != ownBarHwnds.end();
+}
+
+// Tela cheia fora de foco: com uma janela "rude" (tela cheia) num monitor, o Explorer
+// tira o WS_EX_TOPMOST da barra do Windows daquele monitor e a deixa atras da janela,
+// mesmo quando o foco vai para outro monitor (ex.: video em tela cheia num monitor e
+// jogo/navegador em foco no outro). Confirma procurando, acima da barra na ordem Z,
+// uma janela comum que cubra o monitor inteiro.
+bool IsTaskbarDemotedByFullscreen(
+    HWND taskbarHwnd,
+    const MONITORINFO& mi,
+    HWND ownFlyoutHwnd,
+    const std::vector<HWND>& ownBarHwnds) {
+    if (!taskbarHwnd || !IsWindowVisible(taskbarHwnd)) {
+        return false;
+    }
+    if ((GetWindowLongW(taskbarHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) {
+        return false;
+    }
+    HWND h = GetWindow(taskbarHwnd, GW_HWNDPREV);
+    for (int guard = 0; h && guard < 512; ++guard, h = GetWindow(h, GW_HWNDPREV)) {
+        if (!IsWindowVisible(h) || IsIconic(h) || IsOwnWindow(h, ownFlyoutHwnd, ownBarHwnds)) {
+            continue;
+        }
+        // Sobreposicoes (Discord, barras de jogo) sao janelas de ferramenta/transparentes.
+        const LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+        if ((ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) != 0) {
+            continue;
+        }
+        BOOL cloaked = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+            continue;
+        }
+        RECT r{};
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) &&
+            !GetWindowRect(h, &r)) {
+            continue;
+        }
+        if (r.left <= mi.rcMonitor.left + 2 &&
+            r.top <= mi.rcMonitor.top + 2 &&
+            r.right >= mi.rcMonitor.right - 2 &&
+            r.bottom >= mi.rcMonitor.bottom - 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsMonitorFullscreenCovered(
     HMONITOR mon,
     const MONITORINFO& mi,
     bool isPrimary,
+    HWND taskbarHwnd,
     const ForegroundState& fgState,
     HWND ownFlyoutHwnd,
     const std::vector<HWND>& ownBarHwnds) {
+    if (!fgState.detect) {
+        return false;
+    }
     // SHQueryUserNotificationState e global: atribui o tela cheia ao monitor da janela
     // em primeiro plano (ou ao principal, se nao der para saber), nao a todos.
     if (fgState.systemFullscreen) {
@@ -191,12 +247,15 @@ bool IsMonitorFullscreenCovered(
         }
     }
 
+    if (IsTaskbarDemotedByFullscreen(taskbarHwnd, mi, ownFlyoutHwnd, ownBarHwnds)) {
+        return true;
+    }
+
     HWND fg = fgState.fg;
     if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) {
         return false;
     }
-    if (fg == ownFlyoutHwnd ||
-        std::find(ownBarHwnds.begin(), ownBarHwnds.end(), fg) != ownBarHwnds.end()) {
+    if (IsOwnWindow(fg, ownFlyoutHwnd, ownBarHwnds)) {
         return false;
     }
     if (IsIgnoredForegroundClass(fg)) {
@@ -333,7 +392,7 @@ TaskbarInfo BuildDisplayTaskbarInfo(
     baseMi.rcWork = mi.rcWork;
     baseMi.dwFlags = mi.dwFlags;
     info.isFullscreenCovered = IsMonitorFullscreenCovered(
-        info.monitor, baseMi, info.isPrimary, fgState, ownFlyoutHwnd, ownBarHwnds);
+        info.monitor, baseMi, info.isPrimary, info.taskbarHwnd, fgState, ownFlyoutHwnd, ownBarHwnds);
 
     return info;
 }
