@@ -156,14 +156,6 @@ bool IsIgnoredForegroundClass(HWND hwnd) {
            wcscmp(cls, L"WorkerW") == 0;
 }
 
-// Estado global calculado uma vez por enumeracao.
-struct ForegroundState {
-    HWND fg = nullptr;
-    HMONITOR fgMonitor = nullptr;
-    bool systemFullscreen = false;  // D3D exclusivo ou modo apresentacao
-    bool detect = false;            // false: "Ocultar em tela cheia" desligado
-};
-
 ForegroundState QueryForegroundState() {
     ForegroundState st;
     st.detect = true;
@@ -229,8 +221,6 @@ bool IsTaskbarDemotedByFullscreen(
     }
     return false;
 }
-
-namespace {
 
 bool IsMonitorFullscreenCovered(
     HMONITOR mon,
@@ -302,6 +292,8 @@ bool IsMonitorFullscreenCovered(
     // A regular maximized window stops at rcWork; true fullscreen covers rcMonitor (or lacks caption).
     return !hasCaption || taskbarReservesWorkArea;
 }
+
+namespace {
 
 TaskbarInfo BuildDisplayTaskbarInfo(
     HMONITOR hMon,

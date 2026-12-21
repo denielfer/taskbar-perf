@@ -522,12 +522,6 @@ void TestFullscreenDemotion() {
         std::printf("    (pulado: rode com --with-windows)\n");
         return;
     }
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = TestWndProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"TaskbarPerfTestWnd";
-    RegisterClassW(&wc);
-
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
@@ -608,7 +602,81 @@ void TestFullscreenDemotion() {
 
     DestroyWindow(cover);
     DestroyWindow(bar);
-    UnregisterClassW(L"TaskbarPerfTestWnd", GetModuleHandleW(nullptr));
+}
+
+// Regressao do bug: video em tela cheia num monitor e o foco em outro monitor deixavam a
+// barra desenhada por cima do video, porque so a janela em foco era considerada.
+void TestFullscreenWithoutFocusRegression() {
+    if (!g_withWindows) {
+        std::printf("    (pulado: rode com --with-windows)\n");
+        return;
+    }
+    HMONITOR hmon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(hmon, &mi);
+    const RECT mon = mi.rcMonitor;
+    const RECT barRect{mon.left, mon.bottom - 48, mon.right, mon.bottom};
+    const RECT smallRect{mon.left, mon.top, mon.left + 200, mon.top + 150};
+
+    HWND bar = MakeInvisibleWindow(barRect, WS_EX_TOOLWINDOW);
+    HWND video = MakeInvisibleWindow(mon, 0);       // o "video em tela cheia"
+    HWND elsewhere = MakeInvisibleWindow(smallRect, 0);  // a janela em foco, "no outro monitor"
+    CHECK(bar && video && elsewhere);
+    if (!bar || !video || !elsewhere) {
+        if (bar) DestroyWindow(bar);
+        if (video) DestroyWindow(video);
+        if (elsewhere) DestroyWindow(elsewhere);
+        return;
+    }
+    const UINT showFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    SetWindowPos(elsewhere, HWND_TOP, 0, 0, 0, 0, showFlags);
+    SetWindowPos(video, elsewhere, 0, 0, 0, 0, showFlags);
+    SetWindowPos(bar, video, 0, 0, 0, 0, showFlags);  // o Explorer deixa a barra atras do video
+
+    // Um HMONITOR que nao e o deste monitor: o foco esta "no outro monitor".
+    HMONITOR otherMonitor = reinterpret_cast<HMONITOR>(static_cast<INT_PTR>(-7));
+    ForegroundState focusElsewhere;
+    focusElsewhere.detect = true;
+    focusElsewhere.fg = elsewhere;
+    focusElsewhere.fgMonitor = otherMonitor;
+    const std::vector<HWND> none;
+
+    // O cenario do bug: tem que esconder.
+    CHECK(IsMonitorFullscreenCovered(hmon, mi, true, bar, focusElsewhere, nullptr, none));
+
+    // "Ocultar em tela cheia" desligado: nunca esconde.
+    ForegroundState off = focusElsewhere;
+    off.detect = false;
+    CHECK(!IsMonitorFullscreenCovered(hmon, mi, true, bar, off, nullptr, none));
+
+    // Sem o video (escondido): o outro monitor em foco nao esconde a barra daqui.
+    ShowWindow(video, SW_HIDE);
+    CHECK(!IsMonitorFullscreenCovered(hmon, mi, true, bar, focusElsewhere, nullptr, none));
+
+    // O caminho antigo continua valendo: o proprio video em foco, mesmo antes de o
+    // Explorer rebaixar a barra (ainda sempre visivel).
+    SetWindowPos(video, HWND_TOP, 0, 0, 0, 0, showFlags);
+    SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, showFlags);
+    ForegroundState focusOnVideo;
+    focusOnVideo.detect = true;
+    focusOnVideo.fg = video;
+    focusOnVideo.fgMonitor = hmon;
+    CHECK(IsMonitorFullscreenCovered(hmon, mi, true, bar, focusOnVideo, nullptr, none));
+    // ...e com a barra sempre visivel e o foco em outro monitor, nao esconde.
+    CHECK(!IsMonitorFullscreenCovered(hmon, mi, true, bar, focusElsewhere, nullptr, none));
+
+    // D3D exclusivo/apresentacao: so no monitor da janela em foco.
+    ForegroundState d3d = focusElsewhere;
+    d3d.fg = nullptr;
+    d3d.systemFullscreen = true;
+    CHECK(!IsMonitorFullscreenCovered(hmon, mi, true, bar, d3d, nullptr, none));
+    d3d.fgMonitor = hmon;
+    CHECK(IsMonitorFullscreenCovered(hmon, mi, true, bar, d3d, nullptr, none));
+
+    DestroyWindow(elsewhere);
+    DestroyWindow(video);
+    DestroyWindow(bar);
 }
 
 // ---------------------------------------------------------------------------
@@ -900,6 +968,12 @@ int main(int argc, char** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TaskbarPerfTestWnd";
+    RegisterClassW(&wc);
+
     D2DResources d2d;
     if (d2d.Initialize()) {
         g_d2d = &d2d;
@@ -916,6 +990,7 @@ int main(int argc, char** argv) {
         {"Layout da barra", TestBarLayout},
         {"MonitorId", TestMatchesMonitorId},
         {"Tela cheia sem foco", TestFullscreenDemotion},
+        {"Regressao: tela cheia com foco em outro monitor", TestFullscreenWithoutFocusRegression},
         {"Desenho da barra", TestBarRender},
         {"Desenho do painel", TestFlyoutRender},
         {"config.ini", TestConfigFile},
