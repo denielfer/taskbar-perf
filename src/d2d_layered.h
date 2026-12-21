@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 class D2DResources {
 public:
@@ -98,7 +99,11 @@ public:
     ID2D1SolidColorBrush* Brush(D2D1_COLOR_F color);
     int Width() const { return width_; }
     int Height() const { return height_; }
-    size_t CountNonZeroAlphaPixels() const;
+    size_t CountNonZeroAlphaPixels() const { return CountPixelsWithAlphaAtLeast(1); }
+    // Pixels com alfa >= minAlpha (0..255): separa conteudo do fundo quase transparente.
+    size_t CountPixelsWithAlphaAtLeast(unsigned minAlpha) const;
+    // Copia os pixels (BGRA pre-multiplicado, linha a linha) do ultimo EndDraw.
+    std::vector<uint32_t> CopyPixels() const;
 
     void Release();
 

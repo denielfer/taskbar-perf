@@ -6,6 +6,8 @@
 #include "taskbar_tracker.h"
 #include "theme.h"
 #include <windows.h>
+#include <string>
+#include <vector>
 
 class TaskbarBarWindow {
 public:
@@ -45,6 +47,15 @@ public:
         float taskbarHeightDip,
         float& outWidthDip,
         float& outHeightDip);
+
+    // Rotulos e valores dos blocos que a barra mostraria (mesma logica do desenho).
+    struct TileText {
+        std::wstring label;
+        std::wstring value;
+        std::wstring value2;
+        float baseWidthDip = 0.0f;
+    };
+    static std::vector<TileText> DescribeTiles(const AppConfig& cfg, const SystemSnapshot& snap);
 
     // Desenha e fecha o EndDraw; retorna false se nada foi desenhado.
     static bool RenderToSurface(

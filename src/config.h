@@ -26,6 +26,8 @@ struct AppConfig {
 };
 
 AppConfig LoadConfig();
+// Testes: grava/le o config.ini nesta pasta em vez de %APPDATA%\TaskbarPerf (vazio = padrao).
+void OverrideConfigDirForTests(const std::wstring& dir);
 void SaveConfig(const AppConfig& cfg);
 
 // true somente se a entrada de inicializacao aponta para o executavel atual.

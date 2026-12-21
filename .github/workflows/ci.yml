@@ -15,9 +15,12 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build e autoteste (MSVC x64)
+    name: Build e testes (MSVC x64)
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      # No runner nada esta em tela cheia: o autoteste exige que nenhum monitor apareca coberto.
+      TASKBARPERF_SELFTEST_NO_FULLSCREEN: '1'
 
     steps:
       - uses: actions/checkout@v5
@@ -26,15 +29,30 @@ jobs:
         shell: cmd
         run: call build.bat
 
-      # O exe e do subsistema WINDOWS: o PowerShell nao espera por ele sem -Wait.
-      # O autoteste usa WARP (Direct2D em CPU), entao roda sem GPU; sem GPU no runner
-      # os contadores de GPU so geram [WARN].
+      # Exe de console: logica pura (pins, formatacao, layout, config.ini) e desenho
+      # via WARP (Direct2D em CPU), com entradas sinteticas. Nao depende do hardware.
+      - name: Testes de unidade
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          & .\build\TaskbarPerfTests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Autoteste do exe do app (subsistema WINDOWS): o PowerShell nao espera por ele
+      # sozinho. Com prazo: um travamento derruba o passo em vez de segurar o job.
       - name: Autoteste (--self-test)
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'self-test.txt'
           $p = Start-Process -FilePath 'build\TaskbarPerf.exe' -ArgumentList '--self-test' `
-            -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out
+            -PassThru -NoNewWindow -RedirectStandardOutput $out
+          $null = $p.Handle  # sem isso o ExitCode pode vir vazio depois do WaitForExit
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            Get-Content $out -ErrorAction SilentlyContinue
+            Write-Error 'Autoteste passou de 120 s'
+            exit 1
+          }
           Get-Content $out
           if ($p.ExitCode -ne 0) {
             Write-Error "Autoteste falhou (codigo $($p.ExitCode))"
@@ -45,13 +63,15 @@ jobs:
             exit 1
           }
 
-      # Garante que o CMakeLists.txt continua compilando o mesmo conjunto de fontes.
-      - name: Compilar com CMake
+      # Garante que o CMakeLists.txt continua compilando e testando o mesmo conjunto de fontes.
+      - name: Compilar e testar com CMake
         shell: pwsh
         run: |
           cmake -S . -B build-cmake -A x64
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build-cmake --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-cmake -C Release --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Publicar o executavel

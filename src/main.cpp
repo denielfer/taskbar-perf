@@ -1050,6 +1050,7 @@ void EnsureConsoleForSelfTest() {
 
 int RunSelfTest() {
     EnsureConsoleForSelfTest();
+    setvbuf(stdout, nullptr, _IONBF, 0);  // sem buffer: se travar ou cair, o log ate ali fica
 
     D2DResources d2d;
     if (!d2d.Initialize()) {
@@ -1109,12 +1110,36 @@ int RunSelfTest() {
             d.isPrimary ? 1 : 0,
             d.taskbarHwnd ? 1 : 0,
             d.monitorId.c_str());
+        std::printf("    fullscreen-covered=%d\n", d.isFullscreenCovered ? 1 : 0);
     }
-    if (!displays.empty()) {
-        const auto selected = EnumerateTaskbars(false, displays[0].monitorId, nullptr, {});
-        if (selected.size() != 1 || !MatchesMonitorId(selected[0], displays[0].monitorId)) {
-            std::printf("[FAIL] EnumerateTaskbars(selectedMonitorId) did not match display 1\n");
+    if (displays.empty()) {
+        std::printf("[FAIL] EnumerateAllDisplays found no display\n");
+        return 1;
+    }
+    if (std::none_of(displays.begin(), displays.end(), [](const TaskbarInfo& d) { return d.taskbarHwnd != nullptr; })) {
+        std::printf("[FAIL] No Windows taskbar (Shell_TrayWnd) found on any display\n");
+        return 1;
+    }
+    for (const auto& d : displays) {
+        const auto selected = EnumerateTaskbars(false, d.monitorId, nullptr, {});
+        if (selected.size() != 1 || !MatchesMonitorId(selected[0], d.monitorId)) {
+            std::printf("[FAIL] EnumerateTaskbars(selectedMonitorId) did not match %ls\n", d.deviceName.c_str());
             return 1;
+        }
+    }
+    // Monitor escolhido que nao esta conectado: nao cai no principal.
+    if (!EnumerateTaskbars(false, L"\\\\?\\DISPLAY#TASKBARPERF-SELFTEST#0", nullptr, {}).empty()) {
+        std::printf("[FAIL] EnumerateTaskbars(unknown monitorId) returned a display\n");
+        return 1;
+    }
+    // Na CI nada esta em tela cheia; na maquina de alguem pode estar (jogo/video), entao so la.
+    if (GetEnvironmentVariableW(L"TASKBARPERF_SELFTEST_NO_FULLSCREEN", nullptr, 0) > 0) {
+        for (const auto& d : displays) {
+            if (d.isFullscreenCovered) {
+                std::printf("[FAIL] %ls reported as fullscreen-covered with no fullscreen window\n",
+                    d.deviceName.c_str());
+                return 1;
+            }
         }
     }
 
@@ -1161,10 +1186,11 @@ int RunSelfTest() {
         std::printf("[FAIL] Bar offscreen render failed\n");
         return 1;
     }
-    const size_t barPixels = barSurf.CountNonZeroAlphaPixels();
-    std::printf("Bar render: %dx%d px, non-zero alpha pixels=%zu\n",
+    // O fundo da barra e quase transparente (alfa ~3): so conta o que e conteudo.
+    const size_t barPixels = barSurf.CountPixelsWithAlphaAtLeast(128);
+    std::printf("Bar render: %dx%d px, opaque pixels=%zu\n",
         barSurf.Width(), barSurf.Height(), barPixels);
-    if (barPixels < 100) {
+    if (barPixels < static_cast<size_t>(barSurf.Width()) * static_cast<size_t>(barSurf.Height()) / 10) {
         std::printf("[FAIL] Bar render produced too few pixels\n");
         return 1;
     }
@@ -1184,7 +1210,9 @@ int RunSelfTest() {
         return 1;
     }
 
-    if (snap.ram.totalGb <= 0.0 || snap.cpu.logicalCores == 0) {
+    if (snap.ram.totalGb <= 0.0 || snap.cpu.logicalCores == 0 ||
+        snap.ram.usedGb <= 0.0 || snap.ram.usedGb > snap.ram.totalGb ||
+        snap.cpu.utilizationPct < 0.0 || snap.cpu.utilizationPct > 100.0) {
         std::printf("[FAIL] Invalid core CPU/RAM metrics\n");
         return 1;
     }

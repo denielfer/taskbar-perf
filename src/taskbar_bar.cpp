@@ -314,6 +314,17 @@ void TaskbarBarWindow::ComputeLayoutDip(
     LayoutFromTiles(ResolvePinnedBarTiles(cfg, snap, dummyColors), maxWidthDip, taskbarHeightDip, outWidthDip, outHeightDip);
 }
 
+std::vector<TaskbarBarWindow::TileText> TaskbarBarWindow::DescribeTiles(
+    const AppConfig& cfg,
+    const SystemSnapshot& snap) {
+    const ThemeColors dummyColors{};
+    std::vector<TileText> out;
+    for (auto& t : ResolvePinnedBarTiles(cfg, snap, dummyColors)) {
+        out.push_back({std::move(t.label), std::move(t.value), std::move(t.value2), t.baseWidthDip});
+    }
+    return out;
+}
+
 bool TaskbarBarWindow::RenderToSurface(
     D2DResources& res,
     D2DSurface& surf,

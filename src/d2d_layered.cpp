@@ -470,7 +470,7 @@ bool D2DSurface::BlitTo(HDC targetDC) const {
     return BitBlt(targetDC, 0, 0, width_, height_, memDC_, 0, 0, SRCCOPY) != FALSE;
 }
 
-size_t D2DSurface::CountNonZeroAlphaPixels() const {
+size_t D2DSurface::CountPixelsWithAlphaAtLeast(unsigned minAlpha) const {
     if (!bits_ || width_ <= 0 || height_ <= 0) {
         return 0;
     }
@@ -478,11 +478,19 @@ size_t D2DSurface::CountNonZeroAlphaPixels() const {
     const size_t total = static_cast<size_t>(width_) * static_cast<size_t>(height_);
     size_t count = 0;
     for (size_t i = 0; i < total; ++i) {
-        if ((pixels[i] >> 24) != 0) {
+        if ((pixels[i] >> 24) >= minAlpha) {
             ++count;
         }
     }
     return count;
+}
+
+std::vector<uint32_t> D2DSurface::CopyPixels() const {
+    if (!bits_ || width_ <= 0 || height_ <= 0) {
+        return {};
+    }
+    const auto* pixels = static_cast<const uint32_t*>(bits_);
+    return std::vector<uint32_t>(pixels, pixels + static_cast<size_t>(width_) * static_cast<size_t>(height_));
 }
 
 void DrawSparkline(
