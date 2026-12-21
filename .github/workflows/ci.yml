@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build e testes (MSVC x64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      # No runner nada esta em tela cheia: o autoteste exige que nenhum monitor apareca coberto.
+      TASKBARPERF_SELFTEST_NO_FULLSCREEN: '1'
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compilar com build.bat
+        shell: cmd
+        run: call build.bat
+
+      # Exe de console: logica pura (pins, formatacao, layout, config.ini) e desenho
+      # via WARP (Direct2D em CPU), com entradas sinteticas. Nao depende do hardware.
+      - name: Testes de unidade
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          & .\build\TaskbarPerfTests.exe --with-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Autoteste do exe do app (subsistema WINDOWS): o PowerShell nao espera por ele
+      # sozinho. Com prazo: um travamento derruba o passo em vez de segurar o job.
+      - name: Autoteste (--self-test)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'self-test.txt'
+          $p = Start-Process -FilePath 'build\TaskbarPerf.exe' -ArgumentList '--self-test' `
+            -PassThru -NoNewWindow -RedirectStandardOutput $out
+          $null = $p.Handle  # sem isso o ExitCode pode vir vazio depois do WaitForExit
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            Get-Content $out -ErrorAction SilentlyContinue
+            Write-Error 'Autoteste passou de 120 s'
+            exit 1
+          }
+          Get-Content $out
+          if ($p.ExitCode -ne 0) {
+            Write-Error "Autoteste falhou (codigo $($p.ExitCode))"
+            exit 1
+          }
+          if (-not (Select-String -Path $out -Pattern '^\[PASS\]' -Quiet)) {
+            Write-Error 'Autoteste terminou sem [PASS]'
+            exit 1
+          }
+
+      # Garante que o CMakeLists.txt continua compilando e testando o mesmo conjunto de fontes.
+      - name: Compilar e testar com CMake
+        shell: pwsh
+        run: |
+          cmake -S . -B build-cmake -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-cmake --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-cmake -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Publicar o executavel
+        uses: actions/upload-artifact@v4
+        with:
+          name: TaskbarPerf-${{ github.sha }}
+          path: build/TaskbarPerf.exe
+          retention-days: 7

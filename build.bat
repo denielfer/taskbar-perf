@@ -68,6 +68,29 @@ if errorlevel 1 (
     exit /b 1
 )
 
+rem Testes de unidade: exe de console com as mesmas fontes (menos main.cpp) e tests\tests.cpp.
+if not exist "%OBJ_DIR%\tests" mkdir "%OBJ_DIR%\tests"
+if exist "%BUILD_DIR%\TaskbarPerfTests.exe" del /f /q "%BUILD_DIR%\TaskbarPerfTests.exe" >nul 2>&1
+cl /nologo /std:c++20 /O2 /MP /W4 /sdl /guard:cf /utf-8 /permissive- /EHsc ^
+    /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
+    /I"%ROOT%src" ^
+    /Fo:"%OBJ_DIR%\tests\\" ^
+    /Fe:"%BUILD_DIR%\TaskbarPerfTests.exe" ^
+    "%ROOT%src\config.cpp" ^
+    "%ROOT%src\metrics_collector.cpp" ^
+    "%ROOT%src\d2d_layered.cpp" ^
+    "%ROOT%src\taskbar_tracker.cpp" ^
+    "%ROOT%src\taskbar_bar.cpp" ^
+    "%ROOT%src\flyout_window.cpp" ^
+    "%ROOT%tests\tests.cpp" ^
+    /link /SUBSYSTEM:CONSOLE /GUARD:CF /CETCOMPAT /DEPENDENTLOADFLAG:0x800 ^
+    user32.lib gdi32.lib dwmapi.lib d2d1.lib d3d11.lib dwrite.lib dxgi.lib pdh.lib ^
+    iphlpapi.lib shell32.lib shcore.lib advapi32.lib ole32.lib powrprof.lib wtsapi32.lib
+if errorlevel 1 (
+    echo [ERRO] Falha na compilacao dos testes.
+    exit /b 1
+)
+
 set "EXE=%BUILD_DIR%\TaskbarPerf.exe"
 if not exist "%EXE%" (
     echo [ERRO] Executavel nao encontrado em "%EXE%".

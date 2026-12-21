@@ -29,7 +29,12 @@ std::wstring GetExePath() {
     return {};
 }
 
+std::wstring g_configDirOverride;
+
 std::wstring GetConfigDirPath() {
+    if (!g_configDirOverride.empty()) {
+        return g_configDirOverride;
+    }
     PWSTR appData = nullptr;
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)) && appData) {
@@ -279,6 +284,10 @@ bool AppConfig::MigrateLegacyPins(const SystemSnapshot& snap) {
         pinnedIds = std::move(unique);
     }
     return changed;
+}
+
+void OverrideConfigDirForTests(const std::wstring& dir) {
+    g_configDirOverride = dir;
 }
 
 AppConfig LoadConfig() {
