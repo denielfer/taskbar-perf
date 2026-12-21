@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build e autoteste (MSVC x64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compilar com build.bat
+        shell: cmd
+        run: call build.bat
+
+      # O exe e do subsistema WINDOWS: o PowerShell nao espera por ele sem -Wait.
+      # O autoteste usa WARP (Direct2D em CPU), entao roda sem GPU; sem GPU no runner
+      # os contadores de GPU so geram [WARN].
+      - name: Autoteste (--self-test)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'self-test.txt'
+          $p = Start-Process -FilePath 'build\TaskbarPerf.exe' -ArgumentList '--self-test' `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out
+          Get-Content $out
+          if ($p.ExitCode -ne 0) {
+            Write-Error "Autoteste falhou (codigo $($p.ExitCode))"
+            exit 1
+          }
+          if (-not (Select-String -Path $out -Pattern '^\[PASS\]' -Quiet)) {
+            Write-Error 'Autoteste terminou sem [PASS]'
+            exit 1
+          }
+
+      # Garante que o CMakeLists.txt continua compilando o mesmo conjunto de fontes.
+      - name: Compilar com CMake
+        shell: pwsh
+        run: |
+          cmake -S . -B build-cmake -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-cmake --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Publicar o executavel
+        uses: actions/upload-artifact@v4
+        with:
+          name: TaskbarPerf-${{ github.sha }}
+          path: build/TaskbarPerf.exe
+          retention-days: 7
